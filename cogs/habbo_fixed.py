@@ -308,7 +308,7 @@ class HabboCommands(commands.Cog):
         await self.web_runner.setup()
         site = web.TCPSite(self.web_runner, "0.0.0.0", port)
         await site.start()
-        print(f"🌐 Servidor Web HTTP activo escuchando en el puerto {port}", flush=True)
+        print("🌐 Servidor Web HTTP activo escuchando en el puerto " + str(port), flush=True)
 
     async def handle_api_tablero(self, _request: web.Request) -> web.Response:
         ranking = []
@@ -412,7 +412,6 @@ class HabboCommands(commands.Cog):
             --bronze: #d4845a;
             --accent: #3b82f6;
             --green: #10b981;
-            --amber: #f59e0b;
             --red: #ef4444;
             --text-main: #f1f5f9;
             --text-muted: #94a3b8;
@@ -769,96 +768,34 @@ class HabboCommands(commands.Cog):
         data = self.pending_web_tokens[token]
         habbo_name = data["habbo_name"]
 
-        html_content = f"""
-        <!DOCTYPE html>
-        <html lang="es">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Centro de Identificación Militar GFS</title>
-            <style>
-                body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #1e1e2e; color: #fff; text-align: center; padding: 40px 10px; }}
-                .card {{ background: #2b2b3d; padding: 30px; border-radius: 12px; display: inline-block; max-width: 440px; box-shadow: 0 4px 15px rgba(0,0,0,0.4); border: 1px solid #3f3f5a; }}
-                h2 {{ color: #5865F2; margin-bottom: 10px; letter-spacing: 0.5px; }}
-                button {{ background: #43b581; color: white; border: none; padding: 14px 26px; font-size: 16px; font-weight: bold; border-radius: 6px; cursor: pointer; transition: background 0.2s; width: 100%; margin-top: 15px; }}
-                button:hover {{ background: #3ca374; }}
-                #status {{ margin-top: 20px; font-size: 15px; font-weight: bold; word-break: break-word; }}
-            </style>
-            <script src="https://openfpcdn.io/fingerprintjs/v3/umd.min.js"></script>
-        </head>
-        <body>
-            <div class="card">
-                <h2>🎖️ Centro de Identificación GFS</h2>
-                <p>Oficial a validar: <strong>{habbo_name}</strong></p>
-                <p style="font-size: 13px; color: #b9bbbe; line-height: 1.4;">Se procederá con la autenticación de seguridad militar y verificación de terminal de acceso.</p>
-                <button id="btn-verify" onclick="processVerification()">Confirmar Identidad Militar</button>
-                <div id="status"></div>
-            </div>
-
-            <script>
-                async function processVerification() {{
-                    const statusDiv = document.getElementById("status");
-                    const btn = document.getElementById("btn-verify");
-                    btn.disabled = true;
-                    statusDiv.style.color = "#ffffff";
-                    statusDiv.innerHTML = "⏳ Validando credenciales de acceso...";
-
-                    try {{
-                        let visitorId = "";
-                        if (typeof FingerprintJS !== "undefined") {{
-                            try {{
-                                const fp = await FingerprintJS.load();
-                                const result = await fp.get();
-                                visitorId = result.visitorId || "";
-                            }} catch (fpErr) {{
-                                visitorId = "";
-                            }}
-                        }}
-                        if (!visitorId) {{
-                            const rawData = [
-                                navigator.userAgent,
-                                navigator.language,
-                                screen.width + "x" + screen.height + "x" + screen.colorDepth,
-                                Intl.DateTimeFormat().resolvedOptions().timeZone || "",
-                                navigator.hardwareConcurrency || "",
-                                navigator.platform || ""
-                            ].join("|");
-                            const msgBuffer = new TextEncoder().encode(rawData);
-                            const hashBuffer = await crypto.subtle.digest("SHA-256", msgBuffer);
-                            const hashArray = Array.from(new Uint8Array(hashBuffer));
-                            visitorId = "fb-" + hashArray.map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 28);
-                        }}
-
-                        statusDiv.innerHTML = "⏳ Verificando registros en la base militar...";
-
-                        const response = await fetch("/api/confirm", {{
-                            method: "POST",
-                            headers: {{ "Content-Type": "application/json" }},
-                            body: JSON.stringify({{
-                                token: "{token}",
-                                fingerprint: visitorId
-                            }})
-                        }});
-
-                        const resData = await response.json();
-                        if (response.ok) {{
-                            statusDiv.style.color = "#43b581";
-                            statusDiv.innerHTML = "✅ " + resData.message;
-                        }} else {{
-                            statusDiv.style.color = "#f04747";
-                            statusDiv.innerHTML = "❌ " + resData.error;
-                            btn.disabled = false;
-                        }}
-                    }} catch (err) {{
-                        statusDiv.style.color = "#f04747";
-                        statusDiv.innerHTML = "❌ Error en el proceso: " + err.message;
-                        btn.disabled = false;
-                    }}
-                }}
-            </script>
-        </body>
-        </html>
-        """
+        html_content = (
+            "<!DOCTYPE html><html lang='es'><head><meta charset='UTF-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
+            "<title>Centro de Identificación Militar GFS</title>"
+            "<style>body{font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:#1e1e2e;color:#fff;text-align:center;padding:40px 10px;}"
+            ".card{background:#2b2b3d;padding:30px;border-radius:12px;display:inline-block;max-width:440px;box-shadow:0 4px 15px rgba(0,0,0,0.4);border:1px solid #3f3f5a;}"
+            "h2{color:#5865F2;margin-bottom:10px;}button{background:#43b581;color:#fff;border:none;padding:14px 26px;font-size:16px;font-weight:bold;border-radius:6px;cursor:pointer;width:100%;margin-top:15px;}"
+            "#status{margin-top:20px;font-size:15px;font-weight:bold;word-break:break-word;}</style>"
+            "<script src='https://openfpcdn.io/fingerprintjs/v3/umd.min.js'></script></head><body>"
+            "<div class='card'><h2>🎖️ Centro de Identificación GFS</h2>"
+            "<p>Oficial a validar: <strong>" + habbo_name + "</strong></p>"
+            "<p style='font-size:13px;color:#b9bbbe;'>Autenticación de seguridad militar y verificación de terminal.</p>"
+            "<button id='btn-verify' onclick='processVerification()'>Confirmar Identidad Militar</button>"
+            "<div id='status'></div></div><script>"
+            "async function processVerification(){"
+            "const statusDiv=document.getElementById('status');const btn=document.getElementById('btn-verify');"
+            "btn.disabled=true;statusDiv.style.color='#fff';statusDiv.innerHTML='⏳ Validando credenciales...';"
+            "try{let visitorId='';if(typeof FingerprintJS!=='undefined'){try{const fp=await FingerprintJS.load();const r=await fp.get();visitorId=r.visitorId||'';}catch(e){visitorId='';}}"
+            "if(!visitorId){const raw=[navigator.userAgent,navigator.language,screen.width+'x'+screen.height+'x'+screen.colorDepth,Intl.DateTimeFormat().resolvedOptions().timeZone||'',navigator.hardwareConcurrency||'',navigator.platform||''].join('|');"
+            "const buf=new TextEncoder().encode(raw);const h=await crypto.subtle.digest('SHA-256',buf);"
+            "visitorId='fb-'+Array.from(new Uint8Array(h)).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,28);}"
+            "const res=await fetch('/api/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'" + token + "',fingerprint:visitorId})});"
+            "const d=await res.json();"
+            "if(res.ok){statusDiv.style.color='#43b581';statusDiv.innerHTML='✅ '+d.message;}"
+            "else{statusDiv.style.color='#f04747';statusDiv.innerHTML='❌ '+d.error;btn.disabled=false;}}"
+            "catch(err){statusDiv.style.color='#f04747';statusDiv.innerHTML='❌ Error: '+err.message;btn.disabled=false;}}"
+            "</script></body></html>"
+        )
         return web.Response(text=html_content, content_type="text/html")
 
     async def handle_api_confirm(self, request: web.Request) -> web.Response:
@@ -870,7 +807,7 @@ class HabboCommands(commands.Cog):
         token = body.get("token")
         fingerprint = str(body.get("fingerprint", "")).strip()
 
-        peername = request.transport.get_extra_info('peername')
+        peername = request.transport.get_extra_info("peername")
         client_ip = request.headers.get("x-forwarded-for", peername[0] if peername else "0.0.0.0").split(",")[0].strip()
 
         if not token or token not in self.pending_web_tokens:
@@ -895,7 +832,7 @@ class HabboCommands(commands.Cog):
 
         habbo_data = await self.fetch_habbo_user(habbo_name)
         if not habbo_data:
-            return web.json_response({"error": f"La cuenta de Habbo '{habbo_name}' no existe en el sistema oficial."}, status=404)
+            return web.json_response({"error": "La cuenta de Habbo '" + habbo_name + "' no existe en el sistema oficial."}, status=404)
 
         self.store.save_link(discord_id, guild_id, habbo_data)
         self.store.save_device_log(discord_id, habbo_data.get("uniqueId", ""), fingerprint, client_ip)
@@ -944,7 +881,7 @@ class HabboCommands(commands.Cog):
                     break
 
         if not channel:
-            print(f"[ALERTA SEGURIDAD] No se encontró canal de alertas ({ALERT_CHANNEL_NAME}) en guild {guild_id}.", flush=True)
+            print("[ALERTA SEGURIDAD] No se encontró canal de alertas (" + ALERT_CHANNEL_NAME + ") en guild " + str(guild_id) + ".", flush=True)
             return
 
         same_ip = match_data.get("ip_address") == ip_address
@@ -964,18 +901,18 @@ class HabboCommands(commands.Cog):
             description="El sistema de control de identidad bloqueó un intento de registro duplicado.",
             color=discord.Color.red()
         )
-        embed.add_field(name="Recluta Bloqueado", value=f"<@{discord_id}> (`{discord_id}`)", inline=True)
-        embed.add_field(name="Habbo Intentado", value=f"**{habbo_name}**", inline=True)
-        embed.add_field(name="Motivo del Bloqueo", value=f"⚠️ **{motivo}**", inline=False)
-        embed.add_field(name="Cuenta Original Vinculada", value=f"<@{orig_discord_id}> (**{orig_habbo}**)", inline=False)
-        embed.add_field(name="Terminal IP", value=f"`{ip_address}`", inline=True)
-        embed.add_field(name="Firma Digital", value=f"`{fingerprint[:12]}...`", inline=True)
+        embed.add_field(name="Recluta Bloqueado", value="<@" + str(discord_id) + "> (`" + str(discord_id) + "`)", inline=True)
+        embed.add_field(name="Habbo Intentado", value="**" + habbo_name + "**", inline=True)
+        embed.add_field(name="Motivo del Bloqueo", value="⚠️ **" + motivo + "**", inline=False)
+        embed.add_field(name="Cuenta Original Vinculada", value="<@" + str(orig_discord_id) + "> (**" + orig_habbo + "**)", inline=False)
+        embed.add_field(name="Terminal IP", value="`" + ip_address + "`", inline=True)
+        embed.add_field(name="Firma Digital", value="`" + fingerprint[:12] + "...`", inline=True)
         embed.set_footer(text="Ejército GFS · Inteligencia y Contrainteligencia")
 
         try:
             await channel.send(embed=embed)
         except Exception as e:
-            print(f"Error al enviar alerta al canal {channel.name}: {e}", flush=True)
+            print("Error al enviar alerta al canal " + channel.name + ": " + str(e), flush=True)
 
     async def send_web_verification_log(self, guild_id: int, discord_id: int, data: dict, ip_address: str, fingerprint: str) -> None:
         guild = self.bot.get_guild(guild_id)
@@ -994,37 +931,37 @@ class HabboCommands(commands.Cog):
                     break
 
         if not channel:
-            print(f"[ALERTA LOGS] No se encontró el canal de registros en la guild {guild_id}.", flush=True)
+            print("[ALERTA LOGS] No se encontró el canal de registros en la guild " + str(guild_id) + ".", flush=True)
             return
 
         figure = data.get("figureString", "")
         embed = discord.Embed(
             title="📋 Nueva Identificación Militar Registrada",
-            description=f"El oficial <@{discord_id}> ha autenticado sus credenciales correctamente.",
+            description="El oficial <@" + str(discord_id) + "> ha autenticado sus credenciales correctamente.",
             color=discord.Color.blue()
         )
-        embed.add_field(name="Usuario Discord", value=f"<@{discord_id}> (`{discord_id}`)", inline=False)
-        embed.add_field(name="Habbo Registrado", value=f"**{data['name']}**", inline=True)
-        embed.add_field(name="ID Oficial", value=f"`{data.get('uniqueId', 'N/A')}`", inline=True)
-        embed.add_field(name="Terminal IP", value=f"`{ip_address}`", inline=True)
-        embed.add_field(name="Firma Digital", value=f"`{fingerprint[:12]}...`", inline=True)
-        embed.set_thumbnail(url=f"{IMAGING_URL}?figure={figure}&direction=2&head_direction=3&gesture=sml&size=l")
+        embed.add_field(name="Usuario Discord", value="<@" + str(discord_id) + "> (`" + str(discord_id) + "`)", inline=False)
+        embed.add_field(name="Habbo Registrado", value="**" + data["name"] + "**", inline=True)
+        embed.add_field(name="ID Oficial", value="`" + str(data.get("uniqueId", "N/A")) + "`", inline=True)
+        embed.add_field(name="Terminal IP", value="`" + ip_address + "`", inline=True)
+        embed.add_field(name="Firma Digital", value="`" + fingerprint[:12] + "...`", inline=True)
+        embed.set_thumbnail(url=IMAGING_URL + "?figure=" + figure + "&direction=2&head_direction=3&gesture=sml&size=l")
         embed.set_footer(text="Ejército GFS · Sistema Oficial de Identificación")
 
         try:
             await channel.send(embed=embed)
         except Exception as e:
-            print(f"Error al enviar el mensaje al canal {channel.name}: {e}", flush=True)
+            print("Error al enviar el mensaje al canal " + channel.name + ": " + str(e), flush=True)
 
     async def web_queue_request(self, payload: dict):
         headers = {
-            "Authorization": f"Bearer {self.api_secret}",
+            "Authorization": "Bearer " + self.api_secret,
             "X-GFS-Bot-Secret": self.api_secret,
             "Accept": "application/json",
         }
         if not self.web_session:
             raise RuntimeError("La sesión web del bot no está iniciada.")
-        url = f"{self.web_base_url}/api/bot-registration-queue.php"
+        url = self.web_base_url + "/api/bot-registration-queue.php"
         for attempt in range(4):
             request_url = url if attempt == 0 else url + "?i=1"
             try:
@@ -1043,13 +980,13 @@ class HabboCommands(commands.Cog):
                         if attempt < 3:
                             await asyncio.sleep(0.75 * (attempt + 1))
                             continue
-                        raise RuntimeError(f"La web no entregó JSON (HTTP {response.status}).")
+                        raise RuntimeError("La web no entregó JSON (HTTP " + str(response.status) + ").")
                     if response.status >= 400:
-                        raise RuntimeError(f"La web respondió HTTP {response.status}.")
+                        raise RuntimeError("La web respondió HTTP " + str(response.status) + ".")
                     return data
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 if attempt >= 3:
-                    raise RuntimeError(f"No fue posible conectar con la web: {exc}") from exc
+                    raise RuntimeError("No fue posible conectar con la web: " + str(exc)) from exc
                 await asyncio.sleep(0.75 * (attempt + 1))
         raise RuntimeError("No fue posible superar la validación del alojamiento web.")
 
@@ -1075,8 +1012,8 @@ class HabboCommands(commands.Cog):
                 discord_user = await self.bot.fetch_user(int(link["discord_id"]))
                 await discord_user.send(
                     "🔐 **Registro web GFS**\n\n"
-                    f"Coloca este código exactamente en tu misión de Habbo:\n`{code}`\n\n"
-                    "Vuelve a la web y presiona Verificar misión. Caduca en 10 minutos."
+                    "Coloca este código exactamente en tu misión de Habbo:\n`" + code + "`\n\n"
+                    "Vuelve a la web y presiona **Verificar misión. Caduca en 10 minutos."
                 )
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                 await self.web_queue_request({
@@ -1104,7 +1041,7 @@ class HabboCommands(commands.Cog):
         timeout = aiohttp.ClientTimeout(total=10)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(f"{BASE_URL}/users", params={"name": username.strip()}) as response:
+                async with session.get(BASE_URL + "/users", params={"name": username.strip()}) as response:
                     if response.status == 200:
                         return await response.json()
         except (aiohttp.ClientError, TimeoutError):
@@ -1119,7 +1056,7 @@ class HabboCommands(commands.Cog):
         link = self.store.linked_discord(discord_id)
         if link:
             return await interaction.followup.send(
-                f"❌ Tu usuario ya se encuentra registrado con la credencial de Habbo **.", ephemeral=True
+                "❌ Tu usuario ya se encuentra registrado con la credencial de Habbo **" + link["habbo_name"] + "**.", ephemeral=True
             )
 
         token = str(uuid.uuid4())
@@ -1129,15 +1066,15 @@ class HabboCommands(commands.Cog):
             "guild_id": interaction.guild_id or 0
         }
 
-        verify_url = f"{self.external_render_url}/verify?token={token}"
+        verify_url = self.external_render_url + "/verify?token=" + token
 
         embed = discord.Embed(
             title="🎖️ Autenticación de Credenciales GFS",
             description=(
-                f"Bienvenido **{interaction.user.display_name}**. Para vincular la cuenta **{habbo_name}**:\n\n"
-                f"1. Accede al enlace oficial de validación militar abajo.\n"
-                f"2. Presiona el botón para autenticar tu terminal de acceso.\n\n"
-                f"🔗 [Haz clic aquí para validar tus credenciales]({verify_url})"
+                "Bienvenido **" + interaction.user.display_name + "**. Para vincular la cuenta **" + habbo_name + "**:\n\n"
+                "1. Accede al enlace oficial de validación militar abajo.\n"
+                "2. Presiona el botón para autenticar tu terminal de acceso.\n\n"
+                "🔗 [Haz clic aquí para validar tus credenciales](" + verify_url + ")"
             ),
             color=discord.Color.blue(),
         )
@@ -1168,8 +1105,8 @@ class HabboCommands(commands.Cog):
         try:
             discord_user = await self.bot.fetch_user(int(link["discord_id"]))
             await discord_user.send(
-                f"🔐 **Registro web GFS**\n\nColoca este código exactamente en tu misión de Habbo:\n"
-                f"`{code}`\n\nCaduca en 10 minutos y solo puede utilizarse una vez."
+                "🔐 **Registro web GFS**\n\nColoca este código exactamente en tu misión de Habbo:\n"
+                "`" + code + "`\n\nCaduca en 10 minutos y solo puede utilizarse una vez."
             )
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             self.store.discard_challenge(challenge_id)
@@ -1253,7 +1190,7 @@ class HabboCommands(commands.Cog):
             return await interaction.followup.send("No se encontraron registros de seguridad.", ephemeral=True)
 
         lines = [
-            f"• <@{r['discord_id']}> | IP: `{r['ip_address']}` | FP: `{r['fingerprint'][:10]}...`"
+            "• <@" + str(r["discord_id"]) + "> | IP: `" + r["ip_address"] + "` | FP: `" + r["fingerprint"][:10] + "...`"
             for r in rows
         ]
         await interaction.followup.send("🛡️ **Últimos Registros de Seguridad:**\n" + "\n".join(lines), ephemeral=True)
@@ -1263,15 +1200,15 @@ class HabboCommands(commands.Cog):
         await interaction.response.defer()
         data = await self.fetch_habbo_user(usuario)
         if not data:
-            return await interaction.followup.send(f"❌ No se encontró el personaje **{usuario}** en Habbo.es.")
+            return await interaction.followup.send("❌ No se encontró el personaje **" + usuario + "** en Habbo.es.")
 
         figure = data.get("figureString", "")
         online = "🟢 En línea" if data.get("online") else "🔴 Desconectado"
-        embed = discord.Embed(title=f"🪪 Ficha Militar — {data['name']}", color=discord.Color.gold())
+        embed = discord.Embed(title="🪪 Ficha Militar — " + data["name"], color=discord.Color.gold())
         embed.add_field(name="Misión", value=data.get("motto") or "*Sin misión*", inline=False)
         embed.add_field(name="Estado", value=online, inline=True)
         embed.add_field(name="Creación", value=str(data.get("memberSince", ""))[:10], inline=True)
-        embed.set_thumbnail(url=f"{IMAGING_URL}?figure={figure}&direction=2&head_direction=3&gesture=sml&size=l")
+        embed.set_thumbnail(url=IMAGING_URL + "?figure=" + figure + "&direction=2&head_direction=3&gesture=sml&size=l")
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="avatar", description="Muestra el avatar completo de un personaje de Habbo.es.")
@@ -1279,11 +1216,11 @@ class HabboCommands(commands.Cog):
         await interaction.response.defer()
         data = await self.fetch_habbo_user(usuario)
         if not data:
-            return await interaction.followup.send(f"❌ No se encontró el personaje **{usuario}** en Habbo.es.")
+            return await interaction.followup.send("❌ No se encontró el personaje **" + usuario + "** en Habbo.es.")
 
         figure = data.get("figureString", "")
-        embed = discord.Embed(title=f"🧍 Avatar — {data['name']}", color=discord.Color.blue())
-        embed.set_image(url=f"{IMAGING_URL}?figure={figure}&direction=2&head_direction=3&size=l")
+        embed = discord.Embed(title="🧍 Avatar — " + data["name"], color=discord.Color.blue())
+        embed.set_image(url=IMAGING_URL + "?figure=" + figure + "&direction=2&head_direction=3&size=l")
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="sync", description="Sincroniza manualmente los comandos del servidor (Solo Admins).")
@@ -1292,7 +1229,7 @@ class HabboCommands(commands.Cog):
         await interaction.response.defer(ephemeral=True)
         self.bot.tree.copy_global_to(guild=interaction.guild)
         synced = await self.bot.tree.sync(guild=interaction.guild)
-        await interaction.followup.send(f"✅ Sincronizados {len(synced)} comandos.", ephemeral=True)
+        await interaction.followup.send("✅ Sincronizados " + str(len(synced)) + " comandos.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:
