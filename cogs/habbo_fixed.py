@@ -10,6 +10,7 @@ import string
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import aiohttp
@@ -38,6 +39,15 @@ def new_code(prefix: str) -> str:
 
 def code_hash(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def _parse_exp_date(date_str: str):
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(str(date_str).strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 class VerificationStore:
@@ -302,8 +312,43 @@ class HabboCommands(commands.Cog):
 
     async def handle_api_tablero(self, _request: web.Request) -> web.Response:
         ranking = []
+        alerts_5_days = []
+        today = datetime.now(timezone.utc).date()
+
         try:
             with self.store.database() as db:
+                memberships_by_key: dict[str, list[dict]] = {}
+                mem_table = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='member_memberships'"
+                ).fetchone()
+                if mem_table:
+                    m_rows = db.execute("SELECT * FROM member_memberships").fetchall()
+                    for mr in m_rows:
+                        exp_dt = _parse_exp_date(mr["expires_at"])
+                        if not exp_dt:
+                            continue
+                        days_left = (exp_dt - today).days
+                        m_name = str(mr["membership_name"]).strip()
+                        is_x2 = ("puntos dobles" in m_name.casefold() or m_name.casefold() == "x2") and days_left >= 0
+                        alert_5d = 0 <= days_left <= 5
+                        m_item = {
+                            "membership_name": m_name,
+                            "expires_at": exp_dt.strftime("%d/%m/%Y"),
+                            "days_left": days_left,
+                            "alert_5_days": alert_5d,
+                            "expired": days_left < 0,
+                            "is_double_points": is_x2,
+                        }
+                        key = str(mr["habbo_name"]).strip().casefold()
+                        memberships_by_key.setdefault(key, []).append(m_item)
+                        if alert_5d:
+                            alerts_5_days.append({
+                                "habbo_name": str(mr["habbo_name"]).strip(),
+                                "membership_name": m_name,
+                                "expires_at": exp_dt.strftime("%d/%m/%Y"),
+                                "days_left": days_left,
+                            })
+
                 table_exists = db.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='military_points'"
                 ).fetchone()
@@ -319,6 +364,9 @@ class HabboCommands(commands.Cog):
                         )
                         available = earned - d["points_spent"]
                         if earned > 0 or available > 0:
+                            u_mems = memberships_by_key.get(str(d["habbo_name"]).strip().casefold(), [])
+                            has_x2 = any(m["is_double_points"] for m in u_mems)
+                            has_alert = any(m["alert_5_days"] for m in u_mems)
                             ranking.append({
                                 "habbo_name": d["habbo_name"],
                                 "available": available,
@@ -328,15 +376,20 @@ class HabboCommands(commands.Cog):
                                 "guide": d["points_guide"],
                                 "adjusted": d["points_adjusted"],
                                 "spent": d["points_spent"],
+                                "memberships": u_mems,
+                                "has_double_points": has_x2,
+                                "has_alert_5_days": has_alert,
                             })
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
         ranking.sort(key=lambda x: (x["available"], x["earned"]), reverse=True)
+        alerts_5_days.sort(key=lambda x: (x["days_left"], x["habbo_name"].casefold()))
         return web.json_response({
             "ok": True,
             "updated_at": int(time.time()),
             "total_officials": len(ranking),
+            "alerts_5_days": alerts_5_days,
             "ranking": ranking,
         })
 
@@ -359,6 +412,8 @@ class HabboCommands(commands.Cog):
             --bronze: #d4845a;
             --accent: #3b82f6;
             --green: #10b981;
+            --amber: #f59e0b;
+            --red: #ef4444;
             --text-main: #f1f5f9;
             --text-muted: #94a3b8;
         }
@@ -370,7 +425,7 @@ class HabboCommands(commands.Cog):
             min-height: 100vh;
             padding: 28px 16px 60px;
         }
-        .container { max-width: 1050px; margin: 0 auto; }
+        .container { max-width: 1160px; margin: 0 auto; }
         header {
             text-align: center;
             background: var(--bg-card);
@@ -378,7 +433,7 @@ class HabboCommands(commands.Cog):
             border-radius: 16px;
             padding: 28px 20px;
             box-shadow: 0 10px 30px rgba(0,0,0,0.45);
-            margin-bottom: 24px;
+            margin-bottom: 20px;
             position: relative;
             overflow: hidden;
         }
@@ -423,6 +478,28 @@ class HabboCommands(commands.Cog):
             padding: 6px 14px; border-radius: 8px; font-size: 13px; color: #e2e8f0;
         }
         .pill strong { color: var(--gold); }
+
+        .alert-banner {
+            display: none;
+            background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            border-radius: 12px;
+            padding: 14px 18px;
+            margin-bottom: 20px;
+            color: #fecaca;
+            font-size: 13px;
+        }
+        .alert-banner strong { color: #fca5a5; }
+        .alert-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .alert-chip {
+            background: rgba(239, 68, 68, 0.2);
+            border: 1px solid rgba(239, 68, 68, 0.5);
+            color: #fff;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+        }
 
         .podium {
             display: grid;
@@ -489,6 +566,23 @@ class HabboCommands(commands.Cog):
         .pts-avail { font-weight: 800; color: var(--gold); font-size: 15px; }
         .pos-badge { font-weight: 800; color: var(--text-muted); font-family: monospace; font-size: 14px; }
         .empty-state { text-align: center; padding: 40px 20px; color: var(--text-muted); }
+
+        .mem-list { display: flex; flex-direction: column; gap: 4px; }
+        .mem-pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 3px 9px; border-radius: 7px; font-size: 12px; font-weight: 600;
+            background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.35); color: #dbeafe;
+        }
+        .mem-pill.alert-5d {
+            background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.6); color: #fecaca;
+        }
+        .mem-pill.expired {
+            background: rgba(148, 163, 184, 0.15); border-color: rgba(148, 163, 184, 0.35); color: #94a3b8;
+        }
+        .x2-badge {
+            background: rgba(245, 185, 66, 0.22); border: 1px solid rgba(245, 185, 66, 0.55);
+            color: var(--gold); padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;
+        }
     </style>
 </head>
 <body>
@@ -496,18 +590,24 @@ class HabboCommands(commands.Cog):
     <header>
         <div class="badge-live"><span class="dot"></span> En Vivo · Actualización Automática</div>
         <h1>🏆 TABLERO OFICIAL DE PUNTOS — EJÉRCITO GFS</h1>
-        <p class="subtitle">Clasificación mensual de mérito militar y saldo disponible para canje de membresías</p>
+        <p class="subtitle">Clasificación mensual de mérito militar, membresías activas y alertas de vencimiento (≤ 5 días)</p>
         <div class="scale-pills">
             <div class="pill">🎮 Participación: <strong>+1 pt</strong></div>
             <div class="pill">🏅 Ronda Ganada: <strong>+3 pts</strong></div>
             <div class="pill">🎖️ Guía / Encargado: <strong>+5 pts</strong></div>
+            <div class="pill">⚡ Puntos dobles: <strong>x2</strong></div>
         </div>
     </header>
+
+    <section id="alertBanner" class="alert-banner">
+        <strong>🚨 Alerta de Membresías por Vencer (5 días o menos):</strong>
+        <div id="alertChips" class="alert-chips"></div>
+    </section>
 
     <section id="podium" class="podium"></section>
 
     <div class="toolbar">
-        <input type="text" id="searchInput" class="search-box" placeholder="🔍 Buscar oficial por nombre de Habbo..." oninput="renderTable()">
+        <input type="text" id="searchInput" class="search-box" placeholder="🔍 Buscar oficial por nombre de Habbo o membresía..." oninput="renderTable()">
         <div class="last-update" id="lastUpdate">Sincronizando con la base militar...</div>
     </div>
 
@@ -517,6 +617,7 @@ class HabboCommands(commands.Cog):
                 <tr>
                     <th>Pos</th>
                     <th>Oficial</th>
+                    <th>Membresías / Días</th>
                     <th>Disponibles</th>
                     <th>Total Mes</th>
                     <th>Part.</th>
@@ -526,7 +627,7 @@ class HabboCommands(commands.Cog):
                 </tr>
             </thead>
             <tbody id="rankingBody">
-                <tr><td colspan="8" class="empty-state">⏳ Cargando clasificación oficial...</td></tr>
+                <tr><td colspan="9" class="empty-state">⏳ Cargando clasificación oficial...</td></tr>
             </tbody>
         </table>
     </div>
@@ -534,12 +635,28 @@ class HabboCommands(commands.Cog):
 
 <script>
     let allRanking = [];
+    let allAlerts = [];
 
     function avatarFull(name) {
         return `https://www.habbo.es/habbo-imaging/avatarimage?user=${encodeURIComponent(name)}&direction=2&head_direction=3&gesture=sml&size=m`;
     }
     function avatarHead(name) {
         return `https://www.habbo.es/habbo-imaging/avatarimage?user=${encodeURIComponent(name)}&direction=2&head_direction=3&headonly=1&size=m`;
+    }
+
+    function renderAlerts() {
+        const banner = document.getElementById("alertBanner");
+        const chips = document.getElementById("alertChips");
+        if (!allAlerts || allAlerts.length === 0) {
+            banner.style.display = "none";
+            chips.innerHTML = "";
+            return;
+        }
+        banner.style.display = "block";
+        chips.innerHTML = allAlerts.map(a => {
+            const dText = a.days_left === 0 ? "vence hoy" : `${a.days_left} día(s)`;
+            return `<span class="alert-chip">⚠️ ${a.habbo_name} · ${a.membership_name} (${dText} · ${a.expires_at})</span>`;
+        }).join("");
     }
 
     function renderPodium() {
@@ -554,11 +671,27 @@ class HabboCommands(commands.Cog):
             <div class="podium-card rank-${i + 1}">
                 <span class="rank-tag">${labels[i]}</span>
                 <img class="podium-avatar" src="${avatarFull(u.habbo_name)}" alt="${u.habbo_name}" onerror="this.style.display='none'">
-                <div class="podium-name">${u.habbo_name}</div>
+                <div class="podium-name">${u.habbo_name} ${u.has_double_points ? '<span class="x2-badge">⚡ x2</span>' : ''}</div>
                 <div class="podium-pts">${u.available} pts</div>
                 <div class="podium-sub">Acumulado del mes: ${u.earned} pts</div>
             </div>
         `).join("");
+    }
+
+    function formatMembershipsCell(u) {
+        const mems = u.memberships || [];
+        if (mems.length === 0) {
+            return `<span style="color: var(--text-muted); font-size: 12px;">—</span>`;
+        }
+        return `<div class="mem-list">` + mems.map(m => {
+            const cls = m.alert_5_days ? "mem-pill alert-5d" : (m.expired ? "mem-pill expired" : "mem-pill");
+            const timeLabel = m.expired
+                ? `Vencida (${m.expires_at})`
+                : (m.days_left === 0 ? `Vence hoy` : `${m.days_left}d · ${m.expires_at}`);
+            const warnIcon = m.alert_5_days ? "⚠️ " : "";
+            const x2Tag = m.is_double_points ? ` <span class="x2-badge">x2</span>` : "";
+            return `<span class="${cls}">${warnIcon}${m.membership_name}: ${timeLabel}${x2Tag}</span>`;
+        }).join("") + `</div>`;
     }
 
     function renderTable() {
@@ -566,24 +699,31 @@ class HabboCommands(commands.Cog):
         const tbody = document.getElementById("rankingBody");
 
         const indexed = allRanking.map((item, idx) => ({ ...item, rank: idx + 1 }));
-        const filtered = query ? indexed.filter(u => u.habbo_name.toLowerCase().includes(query)) : indexed;
+        const filtered = query
+            ? indexed.filter(u =>
+                u.habbo_name.toLowerCase().includes(query) ||
+                (u.memberships || []).some(m => m.membership_name.toLowerCase().includes(query))
+            )
+            : indexed;
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No se encontraron oficiales registrados en el ciclo actual.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No se encontraron oficiales registrados en el ciclo actual.</td></tr>`;
             return;
         }
 
         tbody.innerHTML = filtered.map(u => {
             const medal = u.rank === 1 ? "🥇" : u.rank === 2 ? "🥈" : u.rank === 3 ? "🥉" : `#${String(u.rank).padStart(2, "0")}`;
+            const x2Icon = u.has_double_points ? ` <span class="x2-badge">⚡ x2</span>` : "";
             return `
                 <tr>
                     <td class="pos-badge">${medal}</td>
                     <td>
                         <div class="user-cell">
                             <img class="head-img" src="${avatarHead(u.habbo_name)}" alt="">
-                            <span>${u.habbo_name}</span>
+                            <span>${u.habbo_name}${x2Icon}</span>
                         </div>
                     </td>
+                    <td>${formatMembershipsCell(u)}</td>
                     <td class="pts-avail">${u.available} pts</td>
                     <td>${u.earned} pts</td>
                     <td>${u.participation}</td>
@@ -601,6 +741,8 @@ class HabboCommands(commands.Cog):
             const data = await res.json();
             if (data.ok) {
                 allRanking = data.ranking || [];
+                allAlerts = data.alerts_5_days || [];
+                renderAlerts();
                 renderPodium();
                 renderTable();
                 const now = new Date();
@@ -934,7 +1076,7 @@ class HabboCommands(commands.Cog):
                 await discord_user.send(
                     "🔐 **Registro web GFS**\n\n"
                     f"Coloca este código exactamente en tu misión de Habbo:\n`{code}`\n\n"
-                    "Vuelve a la web y presiona **Verificar misión. Caduca en 10 minutos."
+                    "Vuelve a la web y presiona Verificar misión. Caduca en 10 minutos."
                 )
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                 await self.web_queue_request({
@@ -977,7 +1119,7 @@ class HabboCommands(commands.Cog):
         link = self.store.linked_discord(discord_id)
         if link:
             return await interaction.followup.send(
-                f"❌ Tu usuario ya se encuentra registrado con la credencial de Habbo **{link['habbo_name']}**.", ephemeral=True
+                f"❌ Tu usuario ya se encuentra registrado con la credencial de Habbo **.", ephemeral=True
             )
 
         token = str(uuid.uuid4())
