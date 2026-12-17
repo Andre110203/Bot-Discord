@@ -1395,4 +1395,327 @@ class PointsCommands(commands.Cog):
         )
         if alerts:
             alert_txt = "\n".join(
-                f"⚠️
+                f"⚠️ **{a['habbo_name']}** ({a['membership_name']}): vence `{a['expires_at']}` ({a['status_label']})"
+                for a in alerts[:12]
+            )
+            embed.add_field(
+                name=f"🚨 Alerta de Vencimiento (5 días o menos): {len(alerts)}",
+                value=alert_txt,
+                inline=False,
+            )
+        embed.set_footer(text="Solo 'Puntos dobles' vigente aplica multiplicador x2 en actividades")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(
+        name="importar_membresias",
+        description="Carga o actualiza membresías en formato Habbo | Membresia | DD/MM/YYYY (Solo Admins).",
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def importar_membresias(self, interaction: discord.Interaction, datos: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        saved = 0
+        alerts_5d = []
+        errors = []
+
+        for raw_line in datos.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) != 3:
+                errors.append(f"`{line}` (usa `Habbo | Membresia | DD/MM/YYYY`)")
+                continue
+            habbo_n, mem_n, exp_s = parts
+            link = self.resolve_verified_member(interaction.guild, habbo_n)
+            did = int(link["discord_id"]) if link else None
+            ok, info = self.store.upsert_membership(habbo_n, mem_n, exp_s, did)
+            if not ok:
+                errors.append(f"`{line}` ({info})")
+                continue
+            saved += 1
+            status_list = self.store.get_memberships_status(habbo_n)
+            for st in status_list:
+                if st["membership_name"].casefold() == mem_n.casefold() and st["alert_5_days"]:
+                    alerts_5d.append(f"**{st['habbo_name']}** ({st['membership_name']}) → {st['status_label']}")
+
+        await self.refresh_live_board(interaction.guild)
+        out = [f"✅ **Membresías guardadas/actualizadas:** `{saved}`"]
+        if alerts_5d:
+            out.append("⚠️ **En alerta de 5 días o menos:**\n• " + "\n• ".join(dict.fromkeys(alerts_5d)))
+        if errors:
+            out.append("❌ **Con error:**\n• " + "\n• ".join(errors))
+        await interaction.followup.send("\n\n".join(out), ephemeral=True)
+
+    @app_commands.command(
+        name="recalcular_historial",
+        description="Escanea los mensajes del canal de actividades y reconstruye los puntos perdidos (Solo Admins).",
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def recalcular_historial(
+        self,
+        interaction: discord.Interaction,
+        solo_mes_actual: bool = True,
+        limite_mensajes: int = 500,
+    ) -> None:
+        await interaction.response.defer(ephemeral=True)
+        channel = self.find_activities_channel(interaction.guild)
+        if not channel:
+            return await interaction.followup.send(
+                "❌ No se encontró el canal de registro de actividades.", ephemeral=True
+            )
+
+        limite = max(10, min(limite_mensajes, 2000))
+        now = datetime.now(timezone.utc)
+        after_dt = datetime(now.year, now.month, 1, tzinfo=timezone.utc) if solo_mes_actual else None
+
+        recovered = 0
+        already_counted = 0
+        skipped_unverified = []
+
+        async for msg in channel.history(limit=limite, after=after_dt, oldest_first=True):
+            if msg.author.bot:
+                continue
+
+            if self.store.is_activity_processed(msg.id):
+                already_counted += 1
+                continue
+
+            parsed = self.parse_activity_template(msg.content)
+            if not parsed:
+                continue
+
+            guide_row, valid_participants, valid_winners, unverified = self.validate_and_extract_entries(
+                interaction.guild, parsed
+            )
+
+            if unverified:
+                skipped_unverified.append(f"• [Mensaje]({msg.jump_url}): {', '.join(dict.fromkeys(unverified))}")
+                continue
+
+            multipliers, x2_names = self.compute_activity_multipliers(
+                interaction.guild, guide_row, valid_participants, valid_winners
+            )
+            x2_tag = f" | x2: {', '.join(x2_names)}" if x2_names else ""
+            summary = f"Guía: {guide_row['habbo_name']} | Part: {len(valid_participants)} | Rondas: {len(valid_winners)}{x2_tag}"
+
+            self.store.record_activity(
+                message_id=msg.id,
+                guild_id=interaction.guild.id,
+                guide=guide_row,
+                game_name=parsed["game"],
+                activity_date=parsed["date"],
+                participants=valid_participants,
+                winners=valid_winners,
+                summary_text=summary,
+                multipliers=multipliers,
+            )
+            recovered += 1
+
+            has_check = any(str(r.emoji) == "✅" for r in msg.reactions)
+            if not has_check:
+                try:
+                    await msg.clear_reactions()
+                    await msg.add_reaction("✅")
+                    if x2_names:
+                        await msg.add_reaction("⚡")
+                except discord.HTTPException:
+                    pass
+
+        await self.refresh_live_board(interaction.guild)
+
+        report = [
+            "🔄 **Reconstrucción de Historial Completada**",
+            f"• **Canal escaneado:** {channel.mention}",
+            f"• **Actividades recuperadas y sumadas:** `{recovered}`",
+            f"• **Actividades ya registradas (omitidas):** `{already_counted}`",
+        ]
+        if skipped_unverified:
+            preview = "\n".join(skipped_unverified[:10])
+            report.append(f"\n⚠️ **Registros omitidos por personal no verificado ({len(skipped_unverified)}):**\n{preview}")
+
+        await interaction.followup.send("\n".join(report), ephemeral=True)
+
+    @app_commands.command(name="regalar_puntos", description="Cede o regala puntos de tu saldo disponible a otro oficial verificado.")
+    async def regalar_puntos(
+        self,
+        interaction: discord.Interaction,
+        destinatario_habbo: str,
+        cantidad: int,
+        motivo: str = "Cesión voluntaria de puntos",
+    ) -> None:
+        await interaction.response.defer()
+        if cantidad <= 0:
+            return await interaction.followup.send("❌ La cantidad a transferir debe ser mayor a **0 pts**.", ephemeral=True)
+
+        sender = self.resolve_verified_by_member(interaction.guild, interaction.user)
+        if not sender:
+            return await interaction.followup.send(
+                "❌ No estás verificado en la base militar. Completa tu registro primero.", ephemeral=True
+            )
+
+        receiver = self.resolve_verified_member(interaction.guild, destinatario_habbo)
+        if not receiver:
+            return await interaction.followup.send(
+                f"❌ El destinatario **{destinatario_habbo}** no figura como oficial verificado.", ephemeral=True
+            )
+
+        if int(sender["discord_id"]) == int(receiver["discord_id"]):
+            return await interaction.followup.send("❌ No puedes transferirte puntos a ti mismo.", ephemeral=True)
+
+        success = self.store.transfer_points(
+            sender_id=int(sender["discord_id"]),
+            sender_habbo=sender["habbo_name"],
+            receiver_id=int(receiver["discord_id"]),
+            receiver_habbo=receiver["habbo_name"],
+            amount=cantidad,
+            reason=motivo,
+        )
+        if not success:
+            bal = self.store.get_user_balance(int(sender["discord_id"]))
+            disp = bal["available"] if bal else 0
+            return await interaction.followup.send(
+                f"❌ No tienes saldo suficiente para realizar esta transferencia. Disponible actual: **{disp} pts**.",
+                ephemeral=True,
+            )
+
+        sender_bal = self.store.get_user_balance(int(sender["discord_id"]))
+        receiver_bal = self.store.get_user_balance(int(receiver["discord_id"]))
+
+        embed = discord.Embed(
+            title="🤝 Cesión Oficial de Puntos Registrada",
+            description=f"<@{sender['discord_id']}> ha transferido puntos de su saldo a <@{receiver['discord_id']}>.",
+            color=discord.Color.teal(),
+        )
+        embed.add_field(name="Emisor", value=f"**{sender['habbo_name']}**\n*(Saldo restante: {sender_bal['available']} pts)*", inline=True)
+        embed.add_field(name="Beneficiario", value=f"**{receiver['habbo_name']}**\n*(Nuevo saldo: {receiver_bal['available']} pts)*", inline=True)
+        embed.add_field(name="Monto Transferido", value=f"**{cantidad} pts**", inline=True)
+        embed.add_field(name="Motivo", value=motivo, inline=False)
+        embed.set_footer(text="Ejército GFS · Registro Transparente de Mérito")
+
+        await self.refresh_live_board(interaction.guild)
+        await interaction.followup.send(embed=embed)
+
+    @app_commands.command(name="vincular_oficial", description="Vincula manualmente un Discord con su nombre de Habbo (Solo Admins).")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def vincular_oficial(self, interaction: discord.Interaction, usuario_discord: discord.Member, habbo_usuario: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        clean_nick = clean_raw_name(habbo_usuario)
+        merged = self.store.merge_provisional_to_discord(usuario_discord.id, interaction.guild.id, clean_nick)
+        self.store.restore_verified_from_guild(usuario_discord.id, interaction.guild.id, clean_nick)
+        await self.refresh_live_board(interaction.guild)
+        await interaction.followup.send(
+            f"✅ Oficial {usuario_discord.mention} vinculado con **{clean_nick}** (cuentas provisionales fusionadas: `{merged}`).",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="fusionar_provisionales",
+        description="Sincroniza y fusiona puntos provisionales con los miembros verificados de Discord (Solo Admins).",
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def fusionar_provisionales(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        merged = await self.sync_all_verified_members()
+        await self.refresh_live_board(interaction.guild)
+        await interaction.followup.send(
+            f"🔄 **Sincronización completada:** `{merged}` cuenta(s) provisional(es) vinculadas y fusionadas con Discord.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="tablero_puntos", description="Publica el tablero dinámico de puntos en este canal (Solo Admins).")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def tablero_puntos(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        embed = self.build_leaderboard_embed(interaction.guild, 0)
+        msg = await interaction.channel.send(embed=embed, view=LeaderboardView(self, 0))
+        self.store.save_board_message(interaction.guild.id, interaction.channel.id, msg.id)
+        await interaction.followup.send("✅ Tablero dinámico publicado y vinculado para actualización automática.", ephemeral=True)
+
+    @app_commands.command(
+        name="canjear_puntos",
+        description="Abre el catálogo interactivo para canjear tus puntos por dígitos, créditos, cajas o membresías.",
+    )
+    async def canjear_puntos(self, interaction: discord.Interaction) -> None:
+        await self.open_redeem_menu(interaction)
+
+    @app_commands.command(name="ajustar_puntos", description="Suma o resta puntos manualmente a un oficial verificado (Solo Admins).")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def ajustar_puntos(self, interaction: discord.Interaction, habbo_usuario: str, puntos: int, motivo: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        link = self.resolve_verified_member(interaction.guild, habbo_usuario)
+        if not link:
+            return await interaction.followup.send(f"❌ El usuario **{habbo_usuario}** no está verificado.", ephemeral=True)
+
+        habbo_oficial = link["habbo_name"]
+        self.store.adjust_points(int(link["discord_id"]), habbo_oficial, puntos)
+        bal = self.store.get_user_balance(int(link["discord_id"]))
+        await self.refresh_live_board(interaction.guild)
+        await interaction.followup.send(
+            f"✅ Ajuste aplicado a **{habbo_oficial}**: `{puntos:+d} pts`.\n"
+            f"• **Motivo:** {motivo}\n"
+            f"• **Nuevo saldo disponible:** **{bal['available']} pts**",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="importar_puntos",
+        description="Carga masiva de puntos desde una lista Usuario:Puntos (Solo Admins).",
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def importar_puntos(self, interaction: discord.Interaction, lista_puntos: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        entries = re.split(r"[\n,;]+", lista_puntos.strip())
+        loaded = 0
+        provisional_created = []
+        invalid = []
+
+        for raw in entries:
+            item = raw.strip()
+            if not item:
+                continue
+            m = re.match(r"^(.+?)\s*[:=\t]\s*(-?\d+)$", item) or re.match(r"^(\S+)\s+(-?\d+)$", item)
+            if not m:
+                invalid.append(f"`{item}`")
+                continue
+
+            habbo_name = clean_raw_name(m.group(1))
+            pts = int(m.group(2))
+            link = self.resolve_verified_member(interaction.guild, habbo_name)
+            if not link:
+                link = dict(self.store.create_provisional_user(habbo_name))
+                provisional_created.append(habbo_name)
+
+            self.store.adjust_points(int(link["discord_id"]), link["habbo_name"], pts)
+            loaded += 1
+
+        await self.refresh_live_board(interaction.guild)
+        msg = [f"✅ **Importación completada:** `{loaded}` oficiales cargados en el tablero."]
+        if provisional_created:
+            msg.append(
+                f"⏳ **Cargados como provisionales ({len(provisional_created)})** *(se vincularán solos cuando se verifiquen)*:\n"
+                + ", ".join(f"`{u}`" for u in provisional_created)
+            )
+        if invalid:
+            msg.append("⚠️ **Con error de formato:** " + ", ".join(invalid))
+        await interaction.followup.send("\n\n".join(msg), ephemeral=True)
+
+    @app_commands.command(name="reiniciar_ciclo_puntos", description="Reinicia los puntos del ciclo mensual a cero (Solo Admins).")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def reiniciar_ciclo_puntos(self, interaction: discord.Interaction, confirmar: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        if confirmar.strip().upper() != "CONFIRMAR":
+            return await interaction.followup.send(
+                "⚠️ Acción cancelada. Para reiniciar el ciclo mensual debes escribir exactamente `CONFIRMAR` en el parámetro.",
+                ephemeral=True,
+            )
+
+        self.store.reset_monthly_cycle()
+        await self.refresh_live_board(interaction.guild)
+        await interaction.followup.send(
+            "🔄 **Ciclo mensual de puntos reiniciado a 0.** Todos los registros anteriores han sido limpiados.",
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(PointsCommands(bot))
